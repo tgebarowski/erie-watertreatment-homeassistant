@@ -104,6 +104,7 @@ SENSORS: tuple[ErieSensorDescription, ...] = (
         device_class=SensorDeviceClass.VOLUME_STORAGE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfVolume.LITERS,
+        suggested_display_precision=0,
         value_fn=_to_int,
     ),
     ErieSensorDescription(

@@ -117,6 +117,8 @@ async def test_live_sensors(hass, mock_api, api_state, config_entry):
     capacity = hass.states.get("sensor.erie_watertreatment_remaining_capacity")
     assert capacity.state == "420"
     assert capacity.attributes["device_class"] == "volume_storage"
+    capacity_entry = er.async_get(hass).async_get("sensor.erie_watertreatment_remaining_capacity")
+    assert capacity_entry.options["sensor"]["suggested_display_precision"] == 0
 
     days = hass.states.get("sensor.erie_watertreatment_days_until_regeneration")
     assert days.state == "6"

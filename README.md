@@ -205,7 +205,7 @@ cards:
   - type: statistics-graph
     title: Last 24 hours
     entities:
-      - sensor.erie_watertreatment_total_volume
+      - erie_watertreatment:water_735
     stat_types: [change]
     chart_type: bar
     period: hour
@@ -244,8 +244,8 @@ cards:
     days_to_show: 365
 ```
 
-"Today" and "Last 24 hours" use the total volume sensor, which is current to the last poll. The other
-graphs use the imported history, which runs two hours behind.
+"Today" uses the total volume sensor, which is current to the last poll. The graphs use the imported
+history, which runs two hours behind but covers the whole period from the start.
 
 
 Automations
