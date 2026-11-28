@@ -88,6 +88,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                        entry.data[CONF_EXPIRY]),
                       ErieConnect.Device(entry.data[CONF_DEVICE_ID],
                                          entry.data[CONF_DEVICE_NAME]))
+    # erie-connect 0.4.4 ships with debug output on, which prints API
+    # responses and access tokens to stdout (the container log).
+    api._debugmode = False
     # Make sure coordinator is initialized.
     await create_coordinator(hass, api)
 
@@ -103,6 +106,25 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 async def get_coordinator(hass):
     return hass.data[DOMAIN]
 
+
+def _fetch(api):
+    """Read info and dashboard, signing in again once if the token expired.
+
+    erie-connect 0.4.4 and earlier do not sign in again after a 401: they
+    return None, or raise AttributeError while debug-logging it.
+    """
+    try:
+        info, dashboard = api.info(), api.dashboard()
+        if info is not None and dashboard is not None:
+            return info, dashboard
+    except Exception as err:  # noqa: BLE001 - any failure gets one fresh sign-in
+        _LOGGER.debug("%s: fetch failed (%s), signing in again", DOMAIN, type(err).__name__)
+    api.login()
+    info, dashboard = api.info(), api.dashboard()
+    if info is None or dashboard is None:
+        raise UpdateFailed(f"{DOMAIN}: no data after signing in again")
+    return info, dashboard
+
 async def create_coordinator(hass, api):
     """Get the data update coordinator."""
     if DOMAIN in hass.data:
@@ -115,8 +137,7 @@ async def create_coordinator(hass, api):
         """
         try:
             async with asyncio.timeout(120):
-                response = await hass.async_add_executor_job(api.info)
-                response_dashboard = await hass.async_add_executor_job(api.dashboard)
+                response, response_dashboard = await hass.async_add_executor_job(_fetch, api)
             return {
                 "last_regeneration": response.content["last_regeneration"],
                 "nr_regenerations": response.content["nr_regenerations"],
