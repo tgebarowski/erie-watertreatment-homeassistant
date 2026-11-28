@@ -34,7 +34,8 @@ INFO = {
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
+def auto_enable_custom_integrations(recorder_mock, enable_custom_integrations):
+    """The integration depends on the recorder, which must start before hass."""
     yield
 
 
@@ -50,6 +51,11 @@ def mock_api(api_state):
     client.info.side_effect = lambda: SimpleNamespace(content=dict(api_state["info"]))
     client.dashboard.side_effect = lambda: SimpleNamespace(
         content={"warnings": list(api_state["warnings"])}
+    )
+    client.device = SimpleNamespace(id=DEVICE_ID, name="IQSoft 26")
+    # History endpoints: no usage and no regenerations unless a test says so.
+    client._get.side_effect = lambda path: SimpleNamespace(
+        content=[] if path.endswith("/regenerations") else {"graph": []}
     )
     with patch(
         "custom_components.erie_watertreatment.ErieConnect", return_value=client

@@ -65,6 +65,35 @@ utility_meter:
     cycle: yearly
 ```
 
+### History imported from Erie Connect
+
+Erie Connect keeps more history than Home Assistant has recorded. On start the integration imports it
+as long-term statistics (and adds new hours every hour, two hours behind real time):
+
+| Statistic | Contents |
+|---|---|
+| `erie_watertreatment:water_<device id>` | Water use in liters. Monthly totals for older years, hourly for about the last year. |
+| `erie_watertreatment:salt_<device id>` | Salt used per regeneration, in kg, since the softener was connected |
+| `erie_watertreatment:regenerations_<device id>` | Number of regenerations, since the softener was connected |
+
+Use the water statistic as the Energy dashboard's water source to get years of history right away,
+or show it in a `statistics-graph` card:
+
+```yaml
+type: statistics-graph
+title: Water per month
+entities:
+  - erie_watertreatment:water_735   # your device id
+stat_types:
+  - change
+chart_type: bar
+period: month
+days_to_show: 1825
+```
+
+Months before hourly data exists are stored as one value in the middle of the month, so they show
+correctly in month and year views. The month with the meter reading from first connection is skipped.
+
 ### Upgrading from 1.0.x
 
 - `binary_sensor.erie_watertreatment_low_salt` now reports `on`/`off` instead of `True`/`False`.

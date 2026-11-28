@@ -44,6 +44,9 @@ from .const import (
     CONF_DEVICE_NAME    
 )
 
+from .api import call_with_relogin
+from .history import HISTORY_INTERVAL, ErieHistory
+
 PLATFORMS = ["sensor", "binary_sensor"]
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,6 +99,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    # Import usage, salt and regeneration history into long-term statistics:
+    # once in full, then hourly for new data.
+    history = ErieHistory(hass, api, entry)
+    entry.async_on_unload(
+        async_track_time_interval(hass, history.async_run, HISTORY_INTERVAL)
+    )
+    entry.async_create_background_task(hass, history.async_run(), f"{DOMAIN} history import")
+
     return True
     
 
@@ -108,22 +119,8 @@ async def get_coordinator(hass):
 
 
 def _fetch(api):
-    """Read info and dashboard, signing in again once if the token expired.
-
-    erie-connect 0.4.4 and earlier do not sign in again after a 401: they
-    return None, or raise AttributeError while debug-logging it.
-    """
-    try:
-        info, dashboard = api.info(), api.dashboard()
-        if info is not None and dashboard is not None:
-            return info, dashboard
-    except Exception as err:  # noqa: BLE001 - any failure gets one fresh sign-in
-        _LOGGER.debug("%s: fetch failed (%s), signing in again", DOMAIN, type(err).__name__)
-    api.login()
-    info, dashboard = api.info(), api.dashboard()
-    if info is None or dashboard is None:
-        raise UpdateFailed(f"{DOMAIN}: no data after signing in again")
-    return info, dashboard
+    """Read info and dashboard, signing in again once if the token expired."""
+    return call_with_relogin(api, api.info), call_with_relogin(api, api.dashboard)
 
 async def create_coordinator(hass, api):
     """Get the data update coordinator."""
