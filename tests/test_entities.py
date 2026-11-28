@@ -42,6 +42,11 @@ async def test_entity_ids_unchanged_and_grouped_under_device(hass, mock_api, con
         "sensor.erie_watertreatment_last_maintenance",
         "sensor.erie_watertreatment_warnings",
         "binary_sensor.erie_watertreatment_low_salt",
+        "sensor.erie_watertreatment_flow_rate",
+        "sensor.erie_watertreatment_remaining_capacity",
+        "sensor.erie_watertreatment_days_until_regeneration",
+        "sensor.erie_watertreatment_water_hardness",
+        "binary_sensor.erie_watertreatment_holiday_mode",
     }
     entries = er.async_entries_for_config_entry(registry, config_entry.entry_id)
     assert {e.entity_id for e in entries} == expected
@@ -99,3 +104,47 @@ async def test_unload(hass, mock_api, config_entry):
     await _setup(hass, config_entry)
     assert await hass.config_entries.async_unload(config_entry.entry_id)
 
+
+
+async def test_live_sensors(hass, mock_api, api_state, config_entry):
+    await _setup(hass, config_entry)
+
+    flow = hass.states.get("sensor.erie_watertreatment_flow_rate")
+    assert flow.state == "0.0"
+    assert flow.attributes["unit_of_measurement"] == "L/min"
+    assert flow.attributes["state_class"] == "measurement"
+
+    capacity = hass.states.get("sensor.erie_watertreatment_remaining_capacity")
+    assert capacity.state == "420"
+    assert capacity.attributes["device_class"] == "volume_storage"
+
+    days = hass.states.get("sensor.erie_watertreatment_days_until_regeneration")
+    assert days.state == "6"
+
+    hardness = hass.states.get("sensor.erie_watertreatment_water_hardness")
+    assert hardness.state == "21"
+    assert hardness.attributes["unit_of_measurement"] == "°dH"
+
+    holiday = "binary_sensor.erie_watertreatment_holiday_mode"
+    assert hass.states.get(holiday).state == STATE_OFF
+
+    api_state["flow"] = 7.5
+    api_state["holiday_mode"] = True
+    await _refresh(hass)
+    assert hass.states.get("sensor.erie_watertreatment_flow_rate").state == "7.5"
+    assert hass.states.get(holiday).state == STATE_ON
+
+
+async def test_device_has_serial_and_firmware(hass, mock_api, config_entry):
+    await _setup(hass, config_entry)
+    entry = er.async_get(hass).async_get("sensor.erie_watertreatment_total_volume")
+    device = dr.async_get(hass).async_get(entry.device_id)
+    assert device.serial_number == "S02251104"
+    assert device.sw_version == "74360 A02 D02"
+
+
+async def test_failing_optional_endpoint_keeps_core_sensors(hass, mock_api, config_entry):
+    mock_api.flow.side_effect = RuntimeError("boom")
+    await _setup(hass, config_entry)
+    assert hass.states.get("sensor.erie_watertreatment_total_volume").state == "1497744"
+    assert hass.states.get("sensor.erie_watertreatment_flow_rate").state == "unknown"

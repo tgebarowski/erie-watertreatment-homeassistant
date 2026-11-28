@@ -32,9 +32,12 @@ class ErieEntity(CoordinatorEntity[DataUpdateCoordinator]):
         # Keep the entity IDs from earlier versions so dashboards and
         # automations keep working after the entities gain a unique ID.
         self.entity_id = f"{platform}.{DOMAIN}_{key}"
+        data = coordinator.data or {}
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device_id)},
             name=entry.data.get(CONF_DEVICE_NAME) or "Erie water softener",
             manufacturer=MANUFACTURER,
             model=MODEL,
+            serial_number=data.get("serial"),
+            sw_version=data.get("software"),
         )
