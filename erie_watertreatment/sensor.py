@@ -1,160 +1,150 @@
-import logging
-import voluptuous as vol
-import async_timeout
+"""Sensors for Erie Water Treatment."""
 
-import homeassistant.helpers.config_validation as cv
-# Import the device class from the component that you want to support
-from homeassistant.const import CONF_HOST, CONF_ACCESS_TOKEN, CONF_USERNAME
+from __future__ import annotations
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.const import (
-    CONF_ACCESS_TOKEN,
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant import exceptions
-from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers import entity
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.helpers.entity import Entity
-from homeassistant.helpers.entity_component import EntityComponent
-from datetime import timedelta
-from erie_connect.client import ErieConnect
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import UnitOfVolume
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
+
 from . import get_coordinator
+from .entity import ErieEntity
 
 
-from .const import (
-    DOMAIN,
-    SCAN_INTERVAL,
-    CONF_EMAIL,
-    CONF_PASSWORD,
-    CONF_ACCESS_TOKEN,
-    CONF_CLIENT_ID,
-    CONF_UID,
-    CONF_EXPIRY,
-    CONF_DEVICE_ID,
-    CONF_DEVICE_NAME
+def _to_int(value: Any) -> int | None:
+    """Parse values such as 1497744 or '1497744 L'."""
+    if value is None:
+        return None
+    try:
+        return int(str(value).split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def _to_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    return dt_util.parse_datetime(str(value))
+
+
+def _warnings_text(value: Any) -> str | None:
+    lines = [f"⚠️ {w['description']}" for w in value or [] if w.get("description")]
+    return "\n".join(lines) if lines else None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ErieSensorDescription(SensorEntityDescription):
+    """Describes an Erie sensor read straight from coordinator data."""
+
+    value_fn: Callable[[Any], Any]
+
+
+SENSORS: tuple[ErieSensorDescription, ...] = (
+    ErieSensorDescription(
+        key="total_volume",
+        name="Total volume",
+        icon="mdi:water",
+        device_class=SensorDeviceClass.WATER,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        suggested_display_precision=0,
+        value_fn=_to_int,
+    ),
+    ErieSensorDescription(
+        key="nr_regenerations",
+        name="Regenerations",
+        icon="mdi:recycle",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=_to_int,
+    ),
+    ErieSensorDescription(
+        key="last_regeneration",
+        name="Last regeneration",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_to_datetime,
+    ),
+    ErieSensorDescription(
+        key="last_maintenance",
+        name="Last maintenance",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_to_datetime,
+    ),
+    ErieSensorDescription(
+        key="warnings",
+        name="Warnings",
+        icon="mdi:alert-outline",
+        value_fn=_warnings_text,
+    ),
 )
 
-_LOGGER = logging.getLogger(__name__)
-urllib3_logger = logging.getLogger('urllib3')
-urllib3_logger.setLevel(logging.CRITICAL)
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
     coordinator = await get_coordinator(hass)
-
-    entities = [ErieVolumeIncreaseSensor(hass, coordinator, "total_volume", "flow", "L"),
-                ErieStatusSensor(coordinator, "last_regeneration", ""),
-                ErieStatusSensor(coordinator, "nr_regenerations", ""),
-                ErieStatusSensor(coordinator, "last_maintenance", ""),
-                ErieStatusSensor(coordinator, "total_volume", "L"),
-                ErieWarning(coordinator)]
-
+    entities: list[SensorEntity] = [
+        ErieSensor(coordinator, entry, description) for description in SENSORS
+    ]
+    entities.append(ErieFlowSensor(coordinator, entry))
     async_add_entities(entities)
 
-class ErieVolumeIncreaseSensor(Entity):
 
-    def __init__(self, hass, coordinator, info_type, sensor_name, unit):
-        """Initialize the sensor."""
-        self.hass = hass
-        self.coordinator = coordinator
-        self.info_type = info_type
-        self.sensor_name = sensor_name
-        self.unit = unit
+class ErieSensor(ErieEntity, SensorEntity):
+    """A sensor whose value comes straight from the Erie API."""
 
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return f'{DOMAIN}.{self.sensor_name}'
+    entity_description: ErieSensorDescription
+
+    def __init__(self, coordinator, entry, description: ErieSensorDescription) -> None:
+        super().__init__(coordinator, entry, description.key, "sensor")
+        self.entity_description = description
 
     @property
-    def state(self):
-        """Return the state of the sensor."""
-        sensor_name = f'sensor.{DOMAIN}_{self.info_type}'
-        old_state = self.hass.states.get(f'{sensor_name}')
-        _LOGGER.debug("%s: calculating volume increase", sensor_name)
-        if self.coordinator.data != None and self.info_type in self.coordinator.data and old_state != None:
-            old_value = self.get_int_from_sensor_value(old_state.state)
-            new_value = self.get_int_from_sensor_value(self.coordinator.data[self.info_type])
-            if old_value is None or new_value is None:
-                flow = 0
-            else:
-                flow = new_value - old_value
+    def native_value(self):
+        data = self.coordinator.data
+        if not data:
+            return None
+        return self.entity_description.value_fn(data.get(self.entity_description.key))
+
+
+class ErieFlowSensor(ErieEntity, SensorEntity):
+    """Litres used since the previous poll.
+
+    Kept for existing dashboards. It is a per-poll difference, not a meter,
+    so it has no state class: use the total volume sensor for statistics.
+    """
+
+    _attr_name = "Flow"
+    _attr_icon = "mdi:water-pump"
+    _attr_native_unit_of_measurement = UnitOfVolume.LITERS
+
+    def __init__(self, coordinator, entry) -> None:
+        super().__init__(coordinator, entry, "flow", "sensor")
+        self._last_total = self._current_total()
+        self._attr_native_value = 0
+
+    def _current_total(self) -> int | None:
+        data = self.coordinator.data
+        return _to_int(data.get("total_volume")) if data else None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        total = self._current_total()
+        if total is not None and self._last_total is not None and total >= self._last_total:
+            self._attr_native_value = total - self._last_total
         else:
-            flow = 0
-        return flow
-
-    @property
-    def unit_of_measurement(self):
-        """Return the unit of measurement."""
-        return self.unit
-
-    @property
-    def state_class(self):
-        """Returns state_class"""
-        return "total_increasing"
-
-    def get_int_from_sensor_value(self, string_value):
-        if string_value is None:
-            return None
-        try:
-            return int(str(string_value).split()[0])
-        except (ValueError, IndexError):
-            return None
-
-    async def async_update(self):
-        """Update the entity.
-
-        Only used by the generic entity update service.
-        """
-        await self.coordinator.async_request_refresh()
-
-class ErieWarning(Entity):
-    """Representation of a sensor."""    
-    def __init__(self, coordinator):
-        """Initialize the sensor."""
-        self.coordinator = coordinator
-        self.info_type = "warnings"
-
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return f'{DOMAIN}.{self.info_type}'
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-
-        status = self.coordinator.data
-        if status != None:
-            warning_string = ""
-            for warning in status[self.info_type]:
-                warning_string += "⚠️ " + warning["description"] + "\n"
-            return warning_string if warning_string != "" else None
-        return None
-
-class ErieStatusSensor(Entity):
-    """Representation of a sensor."""    
-    def __init__(self, coordinator, info_type, unit):
-        """Initialize the sensor."""
-        self.coordinator = coordinator
-        self.info_type = info_type
-        self.unit = unit
-
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return f'{DOMAIN}.{self.info_type}'
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-
-        status = self.coordinator.data
-        if status != None:
-            return status[self.info_type]
-        return None
-
-    @property
-    def unit_of_measurement(self):
-        """Return the unit of measurement."""
-        return self.unit
+            self._attr_native_value = 0
+        if total is not None:
+            self._last_total = total
+        super()._handle_coordinator_update()

@@ -1,54 +1,42 @@
-import logging
-import voluptuous as vol
-import async_timeout
+"""Binary sensors for Erie Water Treatment."""
 
-import homeassistant.helpers.config_validation as cv
-from homeassistant import exceptions
-from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers import entity
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.helpers.entity import Entity
-from homeassistant.helpers.entity_component import EntityComponent
-from datetime import timedelta
-from erie_connect.client import ErieConnect
-from . import get_coordinator
-from .const import (
-    DOMAIN,
+from __future__ import annotations
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
 )
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-_LOGGER = logging.getLogger(__name__)
-urllib3_logger = logging.getLogger('urllib3')
-urllib3_logger.setLevel(logging.CRITICAL)
+from . import get_coordinator
+from .entity import ErieEntity
 
-async def async_setup_entry(hass, entry, async_add_entities):
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
     coordinator = await get_coordinator(hass)
-
-    entities = [ErieLowSaltBinarySensor(coordinator)]
-
-    async_add_entities(entities)
+    async_add_entities([ErieLowSaltBinarySensor(coordinator, entry)])
 
 
-class ErieLowSaltBinarySensor(Entity):
-    """Representation of a sensor."""    
-    def __init__(self, coordinator):
-        """Initialize the sensor."""
-        self.coordinator = coordinator
-        self.info_type = "low_salt"
+class ErieLowSaltBinarySensor(ErieEntity, BinarySensorEntity):
+    """On when any active warning mentions salt."""
 
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return f'{DOMAIN}.{self.info_type}'
+    _attr_name = "Low salt"
+    _attr_icon = "mdi:shaker-outline"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator, entry) -> None:
+        super().__init__(coordinator, entry, "low_salt", "binary_sensor")
 
     @property
-    def device_class(self):
-        return "problem"
-    
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        status = self.coordinator.data
-        if status != None and status["warnings"]:
-            return status["warnings"][0]["description"].find("Salt") != -1
-        return False        
+    def is_on(self) -> bool:
+        data = self.coordinator.data
+        if not data:
+            return False
+        return any(
+            "salt" in str(warning.get("description", "")).lower()
+            for warning in data.get("warnings") or []
+        )

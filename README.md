@@ -20,12 +20,59 @@ Installation
 Sensors exposed by this integration
 -----------------------------------
 
-- sensor.erie_watertreatment_last_maintenance - Last maintenance timestamp
+All entities belong to one device named after your softener.
+
+- sensor.erie_watertreatment_total_volume - Total volume since device installation (in liters). Water meter with long-term statistics.
+- sensor.erie_watertreatment_nr_regenerations - Total number of regenerations, with long-term statistics
 - sensor.erie_watertreatment_last_regeneration - Last regeneration timestamp
-- sensor.erie_watertreatment_nr_regenerations - Total number of regenerations
-- sensor.erie_watertreatment_total_volume - Total volume since device installation (in liters)
-- sensor.erie_watertreatment_flow -  Water flow per time period sensor (in liters)
-- binary_sensor.erie_watertreatment_low_salt - True when low salt level detected
+- sensor.erie_watertreatment_last_maintenance - Last maintenance timestamp
+- sensor.erie_watertreatment_warnings - Active warnings, one per line
+- sensor.erie_watertreatment_flow - Liters used since the previous poll. No statistics; use total volume for that.
+- binary_sensor.erie_watertreatment_low_salt - `on` when any active warning mentions salt
+
+
+Monthly and yearly statistics
+-----------------------------
+
+`total_volume` is a water meter (`device_class: water`, `state_class: total_increasing`),
+so Home Assistant keeps its long-term statistics indefinitely. History starts on the day you install a version that includes this change.
+
+- **Energy dashboard:** Settings → Dashboards → Energy → Water consumption → add
+  `sensor.erie_watertreatment_total_volume`.
+- **Statistics graph card** with monthly bars:
+
+```yaml
+type: statistics-graph
+title: Water per month
+entities:
+  - sensor.erie_watertreatment_total_volume
+stat_types:
+  - change
+chart_type: bar
+period: month
+days_to_show: 365
+```
+
+- **Utility meter** (month or year as a sensor):
+
+```yaml
+utility_meter:
+  water_monthly:
+    source: sensor.erie_watertreatment_total_volume
+    cycle: monthly
+  water_yearly:
+    source: sensor.erie_watertreatment_total_volume
+    cycle: yearly
+```
+
+### Upgrading from 1.0.x
+
+- `binary_sensor.erie_watertreatment_low_salt` now reports `on`/`off` instead of `True`/`False`.
+  Update automations that check `state: 'True'`.
+- A `utility_meter` should use `total_volume` as its source, not `flow`.
+- Home Assistant may warn that the unit of `sensor.erie_watertreatment_nr_regenerations` doesn't match its
+  statistics. That happens when the first snapshot included states from the old sensor. Open
+  Developer tools → Statistics, find Regenerations and choose **Fix issue**.
 
 
 Exemplary template snippets
@@ -178,12 +225,21 @@ Automations
   condition:
     - condition: state
       entity_id: binary_sensor.erie_watertreatment_low_salt
-      state: 'True'
+      state: 'on'
   action:
     - service: script.notify_my_iphone
       data:
         message: "🧂 Low salt level in water softener"
 
+```
+
+Development
+-----------
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements_test.txt
+.venv/bin/pytest
 ```
 
 Authors
