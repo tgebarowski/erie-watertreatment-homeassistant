@@ -2,7 +2,7 @@
 
 import logging
 import voluptuous as vol
-import async_timeout
+import asyncio
 
 from datetime import timedelta
 
@@ -23,7 +23,6 @@ from homeassistant.helpers.entity_component import EntityComponent
 
 from erie_connect.client import ErieConnect
 
-import async_timeout
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -115,7 +114,7 @@ async def create_coordinator(hass, api):
         so entities can quickly look up their data.
         """
         try:
-            async with async_timeout.timeout(120):
+            async with asyncio.timeout(120):
                 response = await hass.async_add_executor_job(api.info)
                 response_dashboard = await hass.async_add_executor_job(api.dashboard)
             return {
