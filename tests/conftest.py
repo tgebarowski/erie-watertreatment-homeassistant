@@ -30,18 +30,28 @@ INFO = {
     "nr_regenerations": "1327",
     "last_maintenance": "2026-03-12T09:30:00+00:00",
     "total_volume": "1497744 L",
+    "serial": "S02251104",
+    "software": " 74360 A02 D02",
+}
+
+STATUS = {"title": "Offline", "code": 0, "extra": "420 L", "percentage": 0, "days_remaining": 6}
+
+SETTINGS = {
+    "notifications": {"salt_alarm": True, "maintenance": True},
+    "settings": {"install_hardness": 21, "hard_units": {"value": "°d", "list": ["°f", "°d", "PPM"]}},
 }
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
+def auto_enable_custom_integrations(recorder_mock, enable_custom_integrations):
+    """The integration depends on the recorder, which must start before hass."""
     yield
 
 
 @pytest.fixture
 def api_state():
     """Mutable API payloads the mocked client returns."""
-    return {"info": dict(INFO), "warnings": []}
+    return {"info": dict(INFO), "warnings": [], "holiday_mode": False, "flow": 0}
 
 
 @pytest.fixture
@@ -49,7 +59,19 @@ def mock_api(api_state):
     client = MagicMock()
     client.info.side_effect = lambda: SimpleNamespace(content=dict(api_state["info"]))
     client.dashboard.side_effect = lambda: SimpleNamespace(
-        content={"warnings": list(api_state["warnings"])}
+        content={
+            "warnings": list(api_state["warnings"]),
+            "status": dict(STATUS),
+            "holiday_mode": api_state["holiday_mode"],
+            "meta": {"regen_time": "02:00 h", "units": 2, "mfg_regen": 2},
+        }
+    )
+    client.flow.side_effect = lambda: SimpleNamespace(content={"flow": api_state["flow"]})
+    client.settings.side_effect = lambda: SimpleNamespace(content=SETTINGS)
+    client.device = SimpleNamespace(id=DEVICE_ID, name="IQSoft 26")
+    # History endpoints: no usage and no regenerations unless a test says so.
+    client._get.side_effect = lambda path: SimpleNamespace(
+        content=[] if path.endswith("/regenerations") else {"graph": []}
     )
     with patch(
         "custom_components.erie_watertreatment.ErieConnect", return_value=client

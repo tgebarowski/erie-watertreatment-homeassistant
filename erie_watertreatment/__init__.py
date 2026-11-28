@@ -44,6 +44,9 @@ from .const import (
     CONF_DEVICE_NAME    
 )
 
+from .api import call_with_relogin
+from .history import HISTORY_INTERVAL, ErieHistory
+
 PLATFORMS = ["sensor", "binary_sensor"]
 
 _LOGGER = logging.getLogger(__name__)
@@ -88,10 +91,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                        entry.data[CONF_EXPIRY]),
                       ErieConnect.Device(entry.data[CONF_DEVICE_ID],
                                          entry.data[CONF_DEVICE_NAME]))
+    # erie-connect 0.4.4 ships with debug output on, which prints API
+    # responses and access tokens to stdout (the container log).
+    api._debugmode = False
     # Make sure coordinator is initialized.
     await create_coordinator(hass, api)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Import usage, salt and regeneration history into long-term statistics:
+    # once in full, then hourly for new data.
+    history = ErieHistory(hass, api, entry)
+    entry.async_on_unload(
+        async_track_time_interval(hass, history.async_run, HISTORY_INTERVAL)
+    )
+    entry.async_create_background_task(hass, history.async_run(), f"{DOMAIN} history import")
 
     return True
     
@@ -102,6 +116,52 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 
 async def get_coordinator(hass):
     return hass.data[DOMAIN]
+
+
+def _optional(api, fn):
+    """Fetch data that only feeds extra sensors; failure must not fail the update."""
+    try:
+        return call_with_relogin(api, fn).content
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("%s: optional fetch failed (%s)", DOMAIN, type(err).__name__)
+        return None
+
+
+def _fetch(api):
+    """Read all endpoints, signing in again once if the token expired."""
+    info = call_with_relogin(api, api.info).content
+    dashboard = call_with_relogin(api, api.dashboard).content
+    return info, dashboard, _optional(api, api.flow), _optional(api, api.settings)
+
+
+def _volume(value):
+    """'1497744 L' -> '1497744'."""
+    return str(value).split()[0] if value is not None else None
+
+
+def parse_data(info, dashboard, flow, settings) -> dict:
+    """Flatten the API responses into what the entities read."""
+    status = dashboard.get("status") or {}
+    device_settings = (settings or {}).get("settings") or {}
+    hardness_unit = (device_settings.get("hard_units") or {}).get("value")
+    return {
+        "last_regeneration": info.get("last_regeneration"),
+        "nr_regenerations": info.get("nr_regenerations"),
+        "last_maintenance": info.get("last_maintenance"),
+        "total_volume": _volume(info.get("total_volume")),
+        "serial": info.get("serial"),
+        "software": (info.get("software") or "").strip() or None,
+        "warnings": dashboard.get("warnings") or [],
+        "remaining_capacity": _volume(status.get("extra")),
+        "days_until_regeneration": status.get("days_remaining"),
+        "holiday_mode": dashboard.get("holiday_mode"),
+        "flow_rate": (flow or {}).get("flow"),
+        "hardness": device_settings.get("install_hardness"),
+        "hardness_unit": HARDNESS_UNITS.get(hardness_unit, hardness_unit),
+    }
+
+
+HARDNESS_UNITS = {"°d": "°dH", "°f": "°fH", "PPM": "ppm"}
 
 async def create_coordinator(hass, api):
     """Get the data update coordinator."""
@@ -115,15 +175,8 @@ async def create_coordinator(hass, api):
         """
         try:
             async with asyncio.timeout(120):
-                response = await hass.async_add_executor_job(api.info)
-                response_dashboard = await hass.async_add_executor_job(api.dashboard)
-            return {
-                "last_regeneration": response.content["last_regeneration"],
-                "nr_regenerations": response.content["nr_regenerations"],
-                "last_maintenance": response.content["last_maintenance"],
-                "total_volume": response.content["total_volume"].split()[0],
-                "warnings": response_dashboard.content["warnings"]
-            }
+                responses = await hass.async_add_executor_job(_fetch, api)
+            return parse_data(*responses)
         except Exception as err:
             # Avoid logging API responses or credentials while retaining a useful error type.
             raise UpdateFailed(

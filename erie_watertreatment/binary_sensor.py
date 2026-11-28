@@ -18,7 +18,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator = await get_coordinator(hass)
-    async_add_entities([ErieLowSaltBinarySensor(coordinator, entry)])
+    async_add_entities([ErieLowSaltBinarySensor(coordinator, entry), ErieHolidayModeBinarySensor(coordinator, entry)])
 
 
 class ErieLowSaltBinarySensor(ErieEntity, BinarySensorEntity):
@@ -40,3 +40,18 @@ class ErieLowSaltBinarySensor(ErieEntity, BinarySensorEntity):
             "salt" in str(warning.get("description", "")).lower()
             for warning in data.get("warnings") or []
         )
+
+
+class ErieHolidayModeBinarySensor(ErieEntity, BinarySensorEntity):
+    """On while the softener is in holiday mode."""
+
+    _attr_name = "Holiday mode"
+    _attr_icon = "mdi:palm-tree"
+
+    def __init__(self, coordinator, entry) -> None:
+        super().__init__(coordinator, entry, "holiday_mode", "binary_sensor")
+
+    @property
+    def is_on(self) -> bool | None:
+        value = (self.coordinator.data or {}).get("holiday_mode")
+        return None if value is None else bool(value)

@@ -14,7 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfVolume
+from homeassistant.const import EntityCategory, UnitOfTime, UnitOfVolume, UnitOfVolumeFlowRate
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -30,6 +30,13 @@ def _to_int(value: Any) -> int | None:
     try:
         return int(str(value).split()[0])
     except (ValueError, IndexError):
+        return None
+
+
+def _to_number(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
         return None
 
 
@@ -82,6 +89,33 @@ SENSORS: tuple[ErieSensorDescription, ...] = (
         value_fn=_to_datetime,
     ),
     ErieSensorDescription(
+        key="flow_rate",
+        name="Flow rate",
+        icon="mdi:water-pump",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.LITERS_PER_MINUTE,
+        value_fn=_to_number,
+    ),
+    ErieSensorDescription(
+        key="remaining_capacity",
+        name="Capacity until regeneration",
+        icon="mdi:gauge",
+        device_class=SensorDeviceClass.VOLUME_STORAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        suggested_display_precision=0,
+        value_fn=_to_int,
+    ),
+    ErieSensorDescription(
+        key="days_until_regeneration",
+        name="Days until regeneration",
+        icon="mdi:calendar-refresh",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        value_fn=_to_int,
+    ),
+    ErieSensorDescription(
         key="warnings",
         name="Warnings",
         icon="mdi:alert-outline",
@@ -98,6 +132,7 @@ async def async_setup_entry(
         ErieSensor(coordinator, entry, description) for description in SENSORS
     ]
     entities.append(ErieFlowSensor(coordinator, entry))
+    entities.append(ErieHardnessSensor(coordinator, entry))
     async_add_entities(entities)
 
 
@@ -125,8 +160,8 @@ class ErieFlowSensor(ErieEntity, SensorEntity):
     so it has no state class: use the total volume sensor for statistics.
     """
 
-    _attr_name = "Flow"
-    _attr_icon = "mdi:water-pump"
+    _attr_name = "Usage since last poll"
+    _attr_icon = "mdi:water-outline"
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
 
     def __init__(self, coordinator, entry) -> None:
@@ -148,3 +183,23 @@ class ErieFlowSensor(ErieEntity, SensorEntity):
         if total is not None:
             self._last_total = total
         super()._handle_coordinator_update()
+
+
+class ErieHardnessSensor(ErieEntity, SensorEntity):
+    """Incoming water hardness as configured on the softener."""
+
+    _attr_name = "Water hardness"
+    _attr_icon = "mdi:water-opacity"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, entry) -> None:
+        super().__init__(coordinator, entry, "water_hardness", "sensor")
+
+    @property
+    def native_value(self):
+        data = self.coordinator.data or {}
+        return _to_int(data.get("hardness"))
+
+    @property
+    def native_unit_of_measurement(self):
+        return (self.coordinator.data or {}).get("hardness_unit")

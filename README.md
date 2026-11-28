@@ -28,7 +28,14 @@ All entities belong to one device named after your softener.
 - sensor.erie_watertreatment_last_maintenance - Last maintenance timestamp
 - sensor.erie_watertreatment_warnings - Active warnings, one per line
 - sensor.erie_watertreatment_flow - Liters used since the previous poll. No statistics; use total volume for that.
+- sensor.erie_watertreatment_flow_rate - Current flow, L/min
+- sensor.erie_watertreatment_remaining_capacity - Liters the softener can treat before it regenerates
+- sensor.erie_watertreatment_days_until_regeneration - Days until the next forced regeneration
+- sensor.erie_watertreatment_water_hardness - Incoming water hardness as set on the softener (diagnostic)
 - binary_sensor.erie_watertreatment_low_salt - `on` when any active warning mentions salt
+- binary_sensor.erie_watertreatment_holiday_mode - `on` while holiday mode is active
+
+The device page also shows the softener's serial number and firmware version.
 
 
 Monthly and yearly statistics
@@ -64,6 +71,35 @@ utility_meter:
     source: sensor.erie_watertreatment_total_volume
     cycle: yearly
 ```
+
+### History imported from Erie Connect
+
+Erie Connect keeps more history than Home Assistant has recorded. On start the integration imports it
+as long-term statistics (and adds new hours every hour, two hours behind real time):
+
+| Statistic | Contents |
+|---|---|
+| `erie_watertreatment:water_<device id>` | Water use in liters. Monthly totals for older years, hourly for about the last year. |
+| `erie_watertreatment:salt_<device id>` | Salt used per regeneration, in kg, since the softener was connected |
+| `erie_watertreatment:regenerations_<device id>` | Number of regenerations, since the softener was connected |
+
+Use the water statistic as the Energy dashboard's water source to get years of history right away,
+or show it in a `statistics-graph` card:
+
+```yaml
+type: statistics-graph
+title: Water per month
+entities:
+  - erie_watertreatment:water_735   # your device id
+stat_types:
+  - change
+chart_type: bar
+period: month
+days_to_show: 1825
+```
+
+Months before hourly data exists are stored as one value in the middle of the month, so they show
+correctly in month and year views. The month with the meter reading from first connection is skipped.
 
 ### Upgrading from 1.0.x
 
@@ -117,100 +153,100 @@ Exemplary template snippets
         {% endif %}
 ```
 
-Exemplary Lovelace cards:
-------------------------
+Dashboard
+---------
 
-### Infobox
-
-<img src="https://github.com/tgebarowski/erie-watertreatment-homeassistant/blob/main/img/entities-card.png" width="500">
+Built-in cards only. Replace `735` with your device id (Developer tools → Statistics, search "erie").
 
 ```yaml
+type: vertical-stack
+title: Water
 cards:
-  entities:
-    - entity: sensor.erie_watertreatment_warnings
-      name: Warnings
-        - entity: sensor.erie_watertreatment_total_volume
-          name: Total water consumption
-          icon: mdi:water
-        - entity: sensor.erie_watertreatment_last_regeneration_formatted_date
-          name: Last regeneration
-          icon: mdi:calendar-clock
-        - entity: sensor.erie_watertreatment_nr_regenerations
-          name: Regenerations count
-          icon: mdi:recycle
-        - entity: sensor.erie_watertreatment_last_maintenance_formatted_date
-          name: Last service
-          icon: mdi:calendar-clock
-        - entity: sensor.erie_watertreatment_time_until_maintenance
-          name: Time till next service
-          icon: mdi:calendar-clock
-
-```
-
-### Displaying water consumption during last 7 days:
-
-<img src="https://github.com/tgebarowski/erie-watertreatment-homeassistant/blob/main/img/water-flow-week.png" width="700">
-
-```yaml
-cards:
-  - type: custom:mini-graph-card
+  - type: horizontal-stack
+    cards:
+      - type: statistic
+        name: Today
+        entity: sensor.erie_watertreatment_total_volume
+        stat_type: change
+        period:
+          calendar:
+            period: day
+      - type: statistic
+        name: This month
+        entity: erie_watertreatment:water_735
+        stat_type: change
+        period:
+          calendar:
+            period: month
+      - type: statistic
+        name: This year
+        entity: erie_watertreatment:water_735
+        stat_type: change
+        period:
+          calendar:
+            period: year
+  - type: entities
     entities:
-      - entity: sensor.erie_watertreatment_flow
-        icon: mdi:water
-        aggregate_func: sum
-        name: "Water consumption"
-    name: Daily water consumption (last 7 days)
-    hours_to_show: 168
-    group_by: date
-    show:
-      graph: bar
-      labels: true
-    color_thresholds:
-      - value: 0
-        color: "#f5fdff"
-      - value: 1
-        color: "#3295a8" 
-    style: |
-      ha-card {
-        --ha-card-border-radius: '8px';
-        --ha-card-border-size: '1px';
-        --ha-card-border-color: rgba(255, 255, 0, 0);
-        --ha-card-box-shadow: 'none';
-      }                 
-```
-
-### Displaying water consumption during last 24 hours:
-
-<img src="https://github.com/tgebarowski/erie-watertreatment-homeassistant/blob/main/img/water-flow-24hrs.png" width="700">
-
-
-```yaml
-cards:
-  - type: custom:mini-graph-card
+      - type: conditional
+        conditions:
+          - entity: binary_sensor.erie_watertreatment_low_salt
+            state: "on"
+        row:
+          entity: sensor.erie_watertreatment_warnings
+          name: Warnings
+      - entity: sensor.erie_watertreatment_flow_rate
+      - entity: sensor.erie_watertreatment_remaining_capacity
+      - entity: sensor.erie_watertreatment_days_until_regeneration
+      - entity: sensor.erie_watertreatment_last_regeneration
+        format: relative
+      - entity: sensor.erie_watertreatment_last_maintenance
+        format: date
+      - entity: binary_sensor.erie_watertreatment_holiday_mode
+  - type: statistics-graph
+    title: Last 24 hours
     entities:
-      - entity: sensor.erie_watertreatment_flow
-        aggregate_func: sum
-        name: "Water consumption"
-    name: Last 24 hours water consumption
-    hours_to_show: 24
-    group_by: hour
-    hour24: true
-    show:
-      graph: bar
-      labels: true
-    color_thresholds:
-      - value: 0
-        color: "#f5fdff"
-      - value: 1
-        color: "#3295a8"               
-    style: |
-     ha-card {
-        --ha-card-border-radius: '8px';
-        --ha-card-border-size: '1px';
-        --ha-card-border-color: rgba(255, 255, 0, 0);
-        --ha-card-box-shadow: 'none';
-     }  
+      - erie_watertreatment:water_735
+    stat_types: [change]
+    chart_type: bar
+    period: hour
+    days_to_show: 1
+  - type: statistics-graph
+    title: Last 30 days
+    entities:
+      - erie_watertreatment:water_735
+    stat_types: [change]
+    chart_type: bar
+    period: day
+    days_to_show: 30
+  - type: statistics-graph
+    title: Per month
+    entities:
+      - erie_watertreatment:water_735
+    stat_types: [change]
+    chart_type: bar
+    period: month
+    days_to_show: 730
+  - type: statistics-graph
+    title: Per year
+    entities:
+      - erie_watertreatment:water_735
+    stat_types: [change]
+    chart_type: bar
+    period: year
+    days_to_show: 1825
+  - type: statistics-graph
+    title: Salt per month
+    entities:
+      - erie_watertreatment:salt_735
+    stat_types: [change]
+    chart_type: bar
+    period: month
+    days_to_show: 365
 ```
+
+"Today" uses the total volume sensor, which is current to the last poll. The graphs use the imported
+history, which runs two hours behind but covers the whole period from the start.
+
 
 Automations
 -----------
