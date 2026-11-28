@@ -70,6 +70,9 @@ utility_meter:
 - `binary_sensor.erie_watertreatment_low_salt` now reports `on`/`off` instead of `True`/`False`.
   Update automations that check `state: 'True'`.
 - A `utility_meter` should use `total_volume` as its source, not `flow`.
+- Home Assistant may warn that the unit of `sensor.erie_watertreatment_nr_regenerations` doesn't match its
+  statistics. That happens when the first snapshot included states from the old sensor. Open
+  Developer tools → Statistics, find Regenerations and choose **Fix issue**.
 
 
 Exemplary template snippets
