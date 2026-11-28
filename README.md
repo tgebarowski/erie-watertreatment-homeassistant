@@ -46,6 +46,8 @@ Entities
 All entities belong to one device named after your softener. The integration polls Erie Connect every
 2 minutes.
 
+<img src="img/device-page.png" alt="Device page with all Erie entities" width="380">
+
 | Entity | What it shows | Unit | Long-term statistics |
 |---|---|---|---|
 | `sensor.erie_watertreatment_total_volume` | Water treated since installation (a water meter) | L | yes |
@@ -115,6 +117,8 @@ utility_meter:
 
 Dashboard
 ---------
+
+<img src="img/dashboard-status.png" alt="Today, this month and this year, with softener status" width="420">
 
 | | |
 |---|---|
