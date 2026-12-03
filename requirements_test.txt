@@ -1,2 +1,2 @@
 pytest-homeassistant-custom-component
-erie-connect==0.4.4
+erie-connect @ https://github.com/tgebarowski/erie-connect/archive/refs/tags/v0.4.5.tar.gz
